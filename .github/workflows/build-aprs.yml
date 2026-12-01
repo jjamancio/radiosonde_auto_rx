@@ -33,7 +33,7 @@ jobs:
       tag: ${{ steps.r.outputs.tag }}
       build: ${{ steps.r.outputs.build }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - id: r
         name: Descobrir release do upstream
@@ -64,12 +64,12 @@ jobs:
       TAG: ${{ needs.check.outputs.tag }}
     steps:
       - name: Checkout deste repo (workflow + script)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           path: ci
 
       - name: Checkout do upstream na tag da release
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: ${{ env.UPSTREAM }}
           ref: ${{ needs.check.outputs.tag }}
