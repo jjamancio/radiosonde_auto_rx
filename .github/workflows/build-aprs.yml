@@ -1,0 +1,134 @@
+name: auto_rx + correção APRS (multi-arch)
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"        # verifica nova release a cada 6 h
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag do upstream (vazio = última release)"
+        required: false
+      force:
+        description: "Rebuild mesmo que a tag já tenha sido publicada"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # gravar .last-built
+  issues: write     # abrir issue em caso de falha
+
+concurrency:
+  group: build-aprs
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: projecthorus/radiosonde_auto_rx
+  IMAGE: jjamancio/auto_rx_multiarch
+  PLATFORMS: linux/amd64,linux/arm64,linux/arm/v7
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.r.outputs.tag }}
+      build: ${{ steps.r.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: r
+        name: Descobrir release do upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IN_TAG: ${{ inputs.tag }}
+          IN_FORCE: ${{ inputs.force }}
+        run: |
+          TAG="${IN_TAG}"
+          if [ -z "$TAG" ]; then
+            TAG=$(gh release view --repo "$UPSTREAM" --json tagName -q .tagName)
+          fi
+          LAST=$(cat .last-built 2>/dev/null || echo none)
+          echo "Upstream: $TAG | último build: $LAST"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if [ "$TAG" != "$LAST" ] || [ "$IN_FORCE" = "true" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - name: Checkout deste repo (workflow + script)
+        uses: actions/checkout@v4
+        with:
+          path: ci
+
+      - name: Checkout do upstream na tag da release
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM }}
+          ref: ${{ needs.check.outputs.tag }}
+          path: src
+
+      - name: Aplicar correção APRS
+        run: python3 -I ci/patches/apply_aprs_patch.py src/auto_rx/autorx/aprs.py
+
+      - name: Verificação rápida
+        run: |
+          python3 -m py_compile src/auto_rx/autorx/aprs.py
+          grep -n 'vers VK5QI-AutoRX %s' src/auto_rx/autorx/aprs.py
+          git -C src --no-pager diff
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build e push multi-arch
+        uses: docker/build-push-action@v6
+        with:
+          context: src
+          platforms: ${{ env.PLATFORMS }}
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ env.TAG }}
+            ${{ env.IMAGE }}:${{ env.TAG }}-aprs
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ env.TAG }}-aprs
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Registrar versão publicada
+        working-directory: ci
+        run: |
+          echo "$TAG" > .last-built
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .last-built
+          git commit -m "build: publicado $TAG-aprs"
+          git push
+
+  notify:
+    needs: [check, build]
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Abrir issue de falha
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue create --repo "${{ github.repository }}" \
+            --title "Falha no build auto_rx $TAG com correção APRS" \
+            --body "O build falhou. Provável causa: o upstream alterou aprs.py e o script de correção precisa de ajuste. Log: $RUN_URL. A imagem :latest continua na versão anterior."
