@@ -16,7 +16,9 @@ with open(path, encoding="utf-8") as f:
     src = f.read()
 
 # 1) Upstream já corrigiu? Então não há nada a fazer.
-if re.search(r'vers VK5QI-AutoRX %s', src):
+# Aceita qualquer nome de software no campo "vers" (ex.: "VK5QI-AutoRX %s" ou,
+# a partir da v1.9.1, "radiosonde_auto_rx %s").
+if re.search(r'_logon = "user %s pass %s vers \S+ %s\\r\\n"', src):
     print("OK: upstream já envia a versão no logon APRS - nenhuma alteração necessária.")
     sys.exit(0)
 

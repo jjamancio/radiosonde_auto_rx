@@ -81,7 +81,7 @@ jobs:
       - name: Verificação rápida
         run: |
           python3 -m py_compile src/auto_rx/autorx/aprs.py
-          grep -n 'vers VK5QI-AutoRX %s' src/auto_rx/autorx/aprs.py
+          grep -nE 'vers [^ ]+ %s' src/auto_rx/autorx/aprs.py
           git -C src --no-pager diff
 
       - uses: docker/setup-qemu-action@v3
